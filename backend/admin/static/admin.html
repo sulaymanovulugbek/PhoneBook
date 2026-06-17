@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ApexBank · Admin</title>
+
+  <link rel="stylesheet" href="/admin/static/admin.css" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("ab_admin_theme");
+        if (t !== "light" && t !== "dark") t = "dark";
+        document.documentElement.setAttribute("data-theme", t);
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="/admin/static/admin.js" defer></script>
+</body>
+</html>

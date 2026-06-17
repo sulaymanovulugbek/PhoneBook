@@ -1,8 +1,10 @@
-fastapi
-uvicorn
-sqlalchemy
-alembic
-ldap3
-apscheduler
-python-dotenv
-pydantic
+fastapi>=0.110
+uvicorn[standard]>=0.27
+sqlalchemy>=2.0
+ldap3>=2.9
+apscheduler>=3.10
+cryptography>=42.0
+bcrypt>=4.0
+pydantic>=2.6
+python-multipart>=0.0.9
+eval_type_backport>=0.2     # PEP 604 (X | None) on Python 3.9

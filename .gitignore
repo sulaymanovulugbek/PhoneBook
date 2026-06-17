@@ -1,0 +1,30 @@
+# Secrets / DB
+backend/.admin_key
+backend/.admin_bootstrap.txt
+backend/employees.db
+backend/employees.db-journal
+
+# Python
+backend/.venv/
+backend/.venv_broken/
+backend/.venv_broken_shebang/
+**/__pycache__/
+*.pyc
+
+# Logs
+*.log
+backend/cron.log
+
+# Backups
+*.bak
+frontend/src_backup_*/
+frontend/src/*.bak
+
+# IDE
+.idea/
+.vscode/
+
+# Node
+node_modules/
+frontend/build/
+frontend/.cache/

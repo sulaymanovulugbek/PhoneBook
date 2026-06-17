@@ -1,0 +1,10 @@
+[Unit]
+Description=ApexBank Directory — daily data backup
+After=phonebook-api.service phonebook-admin.service
+
+[Service]
+Type=oneshot
+Environment=BACKUP_TRIGGER=cron
+ExecStart=/opt/phonebook/deploy/backup.sh --quiet
+Nice=10
+IOSchedulingClass=idle

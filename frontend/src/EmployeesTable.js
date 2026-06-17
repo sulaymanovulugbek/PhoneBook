@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Table, Tag, Input } from "antd";
 
 const columns = [
   { title: "ФИО", dataIndex: "name", key: "name" },
   { title: "Внутренний номер", dataIndex: "phone", key: "phone" },
-  { title: "Сотовый номер", dataIndex: "mobile", key: "mobile" },
+  { title: "IP Телефония", dataIndex: "phone", key: "phone" },
   { title: "Почта", dataIndex: "email", key: "email" },
   { title: "Должность", dataIndex: "title", key: "title" },
   { title: "Отдел", dataIndex: "department", key: "department" },
@@ -13,51 +13,57 @@ const columns = [
     dataIndex: "is_enabled",
     key: "is_enabled",
     render: (is_enabled) =>
-      is_enabled ? <Tag color="green">Активен</Tag> : <Tag color="red">Отключен</Tag>,
+      is_enabled ? (
+        <Tag className="ab-tag ab-tag--ok">Активен</Tag>
+      ) : (
+        <Tag className="ab-tag ab-tag--bad">Отключен</Tag>
+      ),
   },
 ];
 
 const EmployeesTable = ({ data }) => {
   const [search, setSearch] = useState("");
-  const [filtered, setFiltered] = useState(data);
 
   useEffect(() => {
-    setFiltered(data);
+    // сброс поиска можно не делать, но иногда удобно:
+    // setSearch("");
   }, [data]);
 
-  useEffect(() => {
-    if (!search) {
-      setFiltered(data);
-      return;
-    }
+  const filtered = useMemo(() => {
+    if (!search) return data;
     const q = search.toLowerCase();
-    setFiltered(
-      data.filter(
-        (item) =>
-          (item.name && item.name.toLowerCase().includes(q)) ||
-          (item.phone && item.phone.toLowerCase().includes(q)) ||
-          (item.mobile && item.mobile.toLowerCase().includes(q)) ||
-          (item.email && item.email.toLowerCase().includes(q)) ||
-          (item.title && item.title.toLowerCase().includes(q)) ||
-          (item.department && item.department.toLowerCase().includes(q))
-      )
+    return data.filter(
+      (item) =>
+        (item.name && item.name.toLowerCase().includes(q)) ||
+        (item.phone && item.phone.toLowerCase().includes(q)) ||
+        (item.mobile && item.mobile.toLowerCase().includes(q)) ||
+        (item.email && item.email.toLowerCase().includes(q)) ||
+        (item.title && item.title.toLowerCase().includes(q)) ||
+        (item.department && item.department.toLowerCase().includes(q))
     );
   }, [search, data]);
 
   return (
-    <div>
-      <Input
-        placeholder="Поиск по всем полям (ФИО, номер, отдел, должность...)"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        style={{ width: 400, marginBottom: 16 }}
-        allowClear
-      />
+    <div className="ab-tableArea">
+      <div className="ab-searchRow">
+        <Input
+          className="ab-search"
+          placeholder="Поиск по всем полям (ФИО, номер, отдел, должность...)"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          allowClear
+        />
+        <div className="ab-kpi">
+          <span className="ab-kpiLabel">Найдено</span>
+          <span className="ab-kpiValue">{filtered.length}</span>
+        </div>
+      </div>
+
       <Table
         columns={columns}
         dataSource={filtered}
-        rowKey="email"
-        pagination={{ pageSize: 20 }}
+        rowKey={(row) => row.email || `${row.name}-${row.phone}-${row.mobile}`}
+        pagination={{ pageSize: 20, showSizeChanger: false }}
       />
     </div>
   );

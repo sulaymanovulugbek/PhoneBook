@@ -1,0 +1,10 @@
+[Unit]
+Description=ApexBank Directory — health probe
+After=phonebook-api.service phonebook-admin.service nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/phonebook/deploy/healthcheck.sh
+# OEL 8 ships sqlite3 in base, no extra deps.
+Nice=10
+IOSchedulingClass=idle

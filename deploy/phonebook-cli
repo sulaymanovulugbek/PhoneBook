@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Тонкая CLI-обёртка над сервисами. Устанавливается в /usr/local/bin/phonebook.
+#
+#   phonebook status         # полный статус
+#   phonebook status --watch # в реалтайме
+#   phonebook logs           # хвост journald API+admin
+#   phonebook logs api       # только API
+#   phonebook logs admin     # только admin
+#   phonebook restart        # перезапуск API+admin
+#   phonebook stop / start
+#   phonebook sync           # ручной запуск синхронизации AD
+#   phonebook backup         # сделать снапшот сейчас
+#   phonebook restore [path] # восстановить (по умолчанию latest)
+#   phonebook update         # пересобрать из текущего каталога (тот же бинарь /opt/phonebook/deploy/install.sh)
+#   phonebook health         # пробег healthcheck.sh
+#   phonebook info           # пути, версия, ключевые env
+
+set -u
+INSTALL_DIR="${INSTALL_DIR:-/opt/phonebook}"
+DEPLOY_DIR="$INSTALL_DIR/deploy"
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+    status)
+        exec bash "$DEPLOY_DIR/status.sh" "$@"
+        ;;
+    logs)
+        sub="${1:-all}"
+        case "$sub" in
+            api)        exec journalctl -fu phonebook-api ;;
+            admin)      exec journalctl -fu phonebook-admin ;;
+            nginx)      exec journalctl -fu nginx ;;
+            health)     exec journalctl -ft phonebook-health ;;
+            all|"")     exec journalctl -fu phonebook-api -u phonebook-admin -u nginx ;;
+            *)          echo "phonebook logs [api|admin|nginx|health|all]"; exit 1 ;;
+        esac
+        ;;
+    restart)
+        [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
+        systemctl restart phonebook-api phonebook-admin
+        echo "▸ Сервисы перезапущены."
+        ;;
+    stop)
+        [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
+        systemctl stop phonebook-api phonebook-admin
+        echo "▸ Сервисы остановлены."
+        ;;
+    start)
+        [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
+        systemctl start phonebook-api phonebook-admin
+        echo "▸ Сервисы запущены."
+        ;;
+    sync)
+        echo "▸ Запуск синхронизации AD..."
+        sudo -u phonebook -E "$INSTALL_DIR/backend/.venv/bin/python" -c "
+import sys; sys.path.insert(0, '$INSTALL_DIR/backend')
+from sync_ad import sync_ad
+print(sync_ad())
+"
+        ;;
+    backup)
+        [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
+        exec bash "$DEPLOY_DIR/backup.sh" "$@"
+        ;;
+    restore)
+        [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
+        exec bash "$DEPLOY_DIR/restore.sh" "$@"
+        ;;
+    health)
+        exec bash "$DEPLOY_DIR/healthcheck.sh"
+        ;;
+    update)
+        [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
+        # Re-run install.sh from the deploy dir (it picks up code in its own repo).
+        # Caller is expected to have extracted a fresh tarball already.
+        SRC="${SOURCE_DIR:-}"
+        if [ -z "$SRC" ] && [ -f "$DEPLOY_DIR/install.sh" ]; then
+            SRC="$DEPLOY_DIR"
+        fi
+        [ -n "$SRC" ] && [ -f "$SRC/install.sh" ] || { echo "Не нашёл install.sh. SOURCE_DIR=$SRC"; exit 1; }
+        exec bash "$SRC/install.sh"
+        ;;
+    info)
+        echo "INSTALL_DIR:  $INSTALL_DIR"
+        echo "DEPLOY_DIR:   $DEPLOY_DIR"
+        echo "BACKUP_ROOT:  ${BACKUP_ROOT:-/var/backups/phonebook}"
+        echo "DB:           $INSTALL_DIR/backend/employees.db"
+        echo "KEY:          $INSTALL_DIR/backend/.admin_key"
+        echo
+        echo "Python:       $($INSTALL_DIR/backend/.venv/bin/python -V 2>&1)"
+        echo "Node:         $(node -v 2>&1)"
+        echo "Сервер:       $(hostname)"
+        ;;
+    -h|--help|help|"")
+        cat <<EOF
+phonebook — управление справочником ApexBank
+
+  status [--watch]    Текущий статус всех компонентов
+  logs [api|admin|nginx|health|all]   Хвост логов
+  restart             Перезапустить API + admin
+  stop / start        Остановить / запустить
+  sync                Запустить синхронизацию AD сейчас
+  backup              Снимок данных (employees.db + ключ + брендинг)
+  restore [path]      Восстановить из бэкапа (по умолч. latest)
+  health              Прогнать healthcheck.sh вручную
+  update              Запустить install.sh заново (после распаковки нового tar.gz)
+  info                Пути и версии
+EOF
+        ;;
+    *)
+        echo "Неизвестная команда: $cmd. См. phonebook help"
+        exit 1
+        ;;
+esac

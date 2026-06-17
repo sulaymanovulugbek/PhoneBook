@@ -1,0 +1,12 @@
+[Unit]
+Description=ApexBank Directory — daily backup at 03:30 local
+Requires=phonebook-backup.service
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+AccuracySec=5min
+Persistent=true
+Unit=phonebook-backup.service
+
+[Install]
+WantedBy=timers.target
