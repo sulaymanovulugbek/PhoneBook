@@ -516,3 +516,22 @@ kbd {
 .cap { text-transform: uppercase; letter-spacing: 0.10em; font-size: 11px; }
 .spacer { flex: 1; }
 .hide { display: none !important; }
+
+/* ---- Ring groups (admin list) ---- */
+.rg-admin-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 12px);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: var(--surface-soft, rgba(255,255,255,0.02));
+}
+.rg-admin-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.rg-admin-num {
+  flex: 0 0 auto;
+  min-width: 40px; height: 34px; padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--font-mono); font-weight: 700;
+  color: #fff; background: var(--accent, #e62331);
+  border-radius: 10px;
+}
+.rg-admin-name { font-weight: 700; }

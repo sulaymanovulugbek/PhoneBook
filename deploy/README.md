@@ -272,3 +272,31 @@ systemctl list-timers phonebook-*
 # Сколько весит установка
 du -sh /opt/phonebook /var/backups/phonebook
 ```
+
+## Обновление у заказчика (со снапшотом и откатом)
+
+`deploy/update.sh` оборачивает установщик: снимает **полный снапшот** (код +
+venv + собранный фронт + данные + systemd-unit'ы + nginx) в
+`/var/backups/phonebook/updates/<ts>/`, затем запускает `install.sh` из нового
+источника. Если установщик упал **или** сервис не поднялся — выполняется
+**полный откат** (код и данные) и рестарт.
+
+```bash
+# 1) доставить новый релиз на сервер и распаковать, напр. в /root/phonebook-new
+tar xzf phonebook-1.1.0.tar.gz -C /root/phonebook-new --strip-components=1
+
+# 2) обновить (снапшот делается автоматически)
+sudo phonebook update --source /root/phonebook-new
+#    или из git-репозитория установки:
+sudo bash /opt/phonebook/deploy/update.sh --ref v1.1.0
+
+# 3) если что-то не так — полный откат к предыдущему состоянию
+sudo phonebook rollback              # последний снапшот
+sudo phonebook rollback 2026-07-02_1200   # конкретный снапшот
+sudo bash /opt/phonebook/deploy/update.sh --list   # список снапшотов
+```
+
+Отличие от `restore.sh`: `restore` возвращает только данные (БД/ключ/брендинг);
+`update.sh --rollback` возвращает **и код, и данные, и конфиги** целиком.
+Схема БД мигрирует автоматически при старте сервисов (новые колонки/таблицы),
+отдельных шагов миграции не требуется.

@@ -22,6 +22,7 @@ from .crypto import encrypt, decrypt
 
 SENSITIVE_KEYS = {
     "ldap.password",
+    "fortivoice.password",
 }
 
 DEFAULTS: dict[str, Any] = {
@@ -29,8 +30,17 @@ DEFAULTS: dict[str, Any] = {
     "ldap.user": "",
     "ldap.password": "",
     "ldap.bases": [],          # list of {dn, label}
+    "ldap.start_tls": False,   # issue StartTLS after connecting (ldap:// only)
     "sync.interval_minutes": 10,
     "sync.enabled": False,
+    # ---- FortiVoice phone system (read-only enrichment) ----
+    "fortivoice.host": "",         # https://fortivoice.example.corp
+    "fortivoice.user": "",         # admin with REST API access mode
+    "fortivoice.password": "",
+    "fortivoice.verify_ssl": False,  # appliance usually has a self-signed cert
+    "fortivoice.enabled": False,
+    "fortivoice.match_by_name": True,   # allow name-based match when numbers don't line up
+    "fortivoice.overwrite_ad_phone": True,  # FortiVoice extension wins over AD phone
 }
 
 
@@ -87,6 +97,7 @@ def get_ad_config(db: Session) -> dict[str, Any]:
         "user":     get(db, "ldap.user")     or "",
         "password": get(db, "ldap.password") or "",
         "bases":    get(db, "ldap.bases")    or [],
+        "start_tls": bool(get(db, "ldap.start_tls")),
         "enabled":  bool(get(db, "sync.enabled")),
         "interval_minutes": int(get(db, "sync.interval_minutes") or 10),
     }
@@ -95,3 +106,20 @@ def get_ad_config(db: Session) -> dict[str, Any]:
 def is_ad_configured(db: Session) -> bool:
     cfg = get_ad_config(db)
     return bool(cfg["server"] and cfg["user"] and cfg["password"] and cfg["bases"])
+
+
+def get_fortivoice_config(db: Session) -> dict[str, Any]:
+    return {
+        "host":     (get(db, "fortivoice.host") or "").strip(),
+        "user":     get(db, "fortivoice.user") or "",
+        "password": get(db, "fortivoice.password") or "",
+        "verify_ssl": bool(get(db, "fortivoice.verify_ssl")),
+        "enabled":  bool(get(db, "fortivoice.enabled")),
+        "match_by_name": bool(get(db, "fortivoice.match_by_name")),
+        "overwrite_ad_phone": bool(get(db, "fortivoice.overwrite_ad_phone")),
+    }
+
+
+def is_fortivoice_configured(db: Session) -> bool:
+    cfg = get_fortivoice_config(db)
+    return bool(cfg["host"] and cfg["user"] and cfg["password"])

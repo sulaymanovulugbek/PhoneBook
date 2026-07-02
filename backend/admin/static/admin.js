@@ -83,6 +83,8 @@
     alert:     [["path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }], ["line", { x1: 12, y1: 9,  x2: 12, y2: 13 }], ["line", { x1: 12, y1: 17, x2: 12, y2: 17 }]],
     image:     [["rect", { x: 3, y: 3, width: 18, height: 18, rx: 2 }], ["circle", { cx: 8.5, cy: 8.5, r: 1.5 }], ["polyline", { points: "21 15 16 10 5 21" }]],
     upload:    [["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }], ["polyline", { points: "17 8 12 3 7 8" }], ["line", { x1: 12, y1: 3, x2: 12, y2: 15 }]],
+    phone:     [["path", { d: "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" }]],
+    grid:      [["rect", { x: 3, y: 3, width: 7, height: 7, rx: 1 }], ["rect", { x: 14, y: 3, width: 7, height: 7, rx: 1 }], ["rect", { x: 3, y: 14, width: 7, height: 7, rx: 1 }], ["rect", { x: 14, y: 14, width: 7, height: 7, rx: 1 }]],
   };
 
   /* ---------- API ---------- */
@@ -256,8 +258,10 @@
     const navItems = [
       ["dashboard",  "Дашборд",          "dashboard"],
       ["ad",         "Подключение AD",  "ldap"],
+      ["fortivoice", "FortiVoice",      "phone"],
       ["sync",       "Синхронизация",   "sync"],
       ["duplicates", "Дубликаты",       "alert"],
+      ["ringgroups", "Группы дозвона",  "grid"],
       ["branding",   "Брендинг",        "image"],
       ["users",      "Администраторы",  "users"],
       ["account",    "Аккаунт",         "settings"],
@@ -472,6 +476,7 @@
       showPass.replaceChildren(icon(t === "password" ? "eye" : "eyeOff", 14));
     });
     const enabledIn  = el("input", { type: "checkbox" }); enabledIn.checked = !!cfg.enabled;
+    const startTlsIn = el("input", { type: "checkbox" }); startTlsIn.checked = !!cfg.start_tls;
     const intervalIn = el("input", { class: "input", type: "number", min: 1, max: 1440, value: cfg.interval_minutes || 10, style: { maxWidth: "120px" } });
 
     const basesWrap = el("div", { class: "bases-list" });
@@ -506,6 +511,7 @@
           user:   userIn.value.trim(),
           password: passwordIn.value ? passwordIn.value : null,
           bases:  collectBases(),
+          start_tls: startTlsIn.checked,
           enabled: enabledIn.checked,
           interval_minutes: parseInt(intervalIn.value, 10) || 10,
         });
@@ -526,6 +532,7 @@
           user:   userIn.value.trim(),
           password: passwordIn.value || null,
           base: collectBases()[0]?.dn || null,
+          start_tls: startTlsIn.checked,
         });
         if (res.ok) {
           resultBox.replaceChildren(
@@ -560,8 +567,9 @@
           intervalIn,
         ),
       ),
-      el("div", { class: "row", style: { marginTop: "10px" } },
+      el("div", { class: "row", style: { marginTop: "10px", gap: "20px", flexWrap: "wrap" } },
         el("label", { class: "checkbox" }, enabledIn, el("span", {}, "Автоматическая синхронизация включена")),
+        el("label", { class: "checkbox" }, startTlsIn, el("span", {}, "StartTLS (шифровать соединение для ldap://)")),
       ),
       el("hr", { style: { margin: "20px 0", border: 0, borderTop: "1px solid var(--border)" } }),
       el("h3", {}, icon("ldap", 14), "Базы поиска (OU)"),
@@ -965,13 +973,337 @@
     );
   }
 
+  /* ---------- Page: FortiVoice ---------- */
+  async function pageFortivoice(root) {
+    const formCard = el("div", { class: "card" });
+    const opCard = el("div", { class: "card" });
+    const cont = el("div", { class: "grid", style: { gridTemplateColumns: "1fr" } }, formCard, opCard);
+    renderShell(root, cont, pageTitle("FortiVoice",
+      "Сверка добавочных номеров с АТС FortiVoice. Только чтение: номера подтягиваются в справочник, дубликаты и конфликты выявляются."));
+
+    formCard.replaceChildren(el("div", { class: "muted" }, "Загрузка…"));
+    let cfg;
+    try { cfg = await api.get("/fortivoice"); }
+    catch (err) {
+      formCard.replaceChildren(el("div", { class: "alert bad" }, err.message || "Не удалось загрузить настройки"));
+      return;
+    }
+
+    const hostIn = el("input", { class: "input", value: cfg.host || "", placeholder: "https://fortivoice.apexbank.corp" });
+    const userIn = el("input", { class: "input", value: cfg.user || "", placeholder: "tech_user" });
+    const passIn = el("input", { class: "input", type: "password", placeholder: cfg.password_set ? "•••••••• (не менять — оставьте пустым)" : "Пароль" });
+    const showPass = el("button", { type: "button", class: "icon-btn", title: "Показать/скрыть" }, icon("eye", 14));
+    showPass.addEventListener("click", () => {
+      const t = passIn.getAttribute("type") === "password" ? "text" : "password";
+      passIn.setAttribute("type", t);
+      showPass.replaceChildren(icon(t === "password" ? "eye" : "eyeOff", 14));
+    });
+    const verifyIn = el("input", { type: "checkbox" }); verifyIn.checked = !!cfg.verify_ssl;
+    const enabledIn = el("input", { type: "checkbox" }); enabledIn.checked = !!cfg.enabled;
+    const matchNameIn = el("input", { type: "checkbox" }); matchNameIn.checked = cfg.match_by_name !== false;
+    const overwriteIn = el("input", { type: "checkbox" }); overwriteIn.checked = cfg.overwrite_ad_phone !== false;
+
+    const saveBtn = el("button", { class: "btn primary" }, icon("save", 14), "Сохранить");
+    const testBtn = el("button", { class: "btn" }, icon("flask", 14), "Проверить подключение");
+    const syncBtn = el("button", { class: "btn" }, icon("refresh", 14), "Запустить сверку");
+    const resultBox = el("div");
+
+    const payload = (withPass) => ({
+      host: hostIn.value.trim(),
+      user: userIn.value.trim(),
+      password: withPass ? (passIn.value || null) : undefined,
+      verify_ssl: verifyIn.checked,
+      enabled: enabledIn.checked,
+      match_by_name: matchNameIn.checked,
+      overwrite_ad_phone: overwriteIn.checked,
+    });
+
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      try {
+        const p = payload(true);
+        await api.put("/fortivoice", { ...p, password: passIn.value ? passIn.value : null });
+        passIn.value = "";
+        toast("Сохранено");
+      } catch (err) { toast(err.message || "Ошибка сохранения", "bad"); }
+      finally { saveBtn.disabled = false; }
+    });
+
+    testBtn.addEventListener("click", async () => {
+      resultBox.replaceChildren(el("div", { class: "alert warn" }, icon("refresh", 14), "Проверяем…"));
+      try {
+        const res = await api.post("/fortivoice/test", {
+          host: hostIn.value.trim(), user: userIn.value.trim(),
+          password: passIn.value || null, verify_ssl: verifyIn.checked,
+        });
+        if (res.ok) {
+          resultBox.replaceChildren(
+            el("div", { class: "alert ok" }, icon("check", 14),
+              el("div", {},
+                el("div", {}, `Подключение успешно. Устройств: ${res.devices_total}, с добавочным: ${res.with_extension}.`),
+                (res.sample && res.sample.length)
+                  ? el("div", { class: "muted", style: { marginTop: 4 } },
+                      "Примеры: " + res.sample.map((s) => `${s.extension} (${s.name || "—"})`).join(", "))
+                  : null,
+              )
+            )
+          );
+        } else {
+          resultBox.replaceChildren(el("div", { class: "alert bad" }, icon("x", 14), res.error || "Ошибка"));
+        }
+      } catch (err) { resultBox.replaceChildren(el("div", { class: "alert bad" }, icon("x", 14), err.message || "Ошибка")); }
+    });
+
+    syncBtn.addEventListener("click", async () => {
+      syncBtn.disabled = true;
+      resultBox.replaceChildren(el("div", { class: "alert warn" }, icon("refresh", 14), "Сверяем с FortiVoice…"));
+      try {
+        const res = await api.post("/fortivoice/reconcile");
+        const r = res.result || {};
+        if (r.status === "success") {
+          toast("Сверка выполнена");
+          renderResult(r);
+        } else {
+          resultBox.replaceChildren(el("div", { class: "alert bad" }, icon("x", 14),
+            r.error || `Сверка не выполнена (${r.status || "?"})`));
+        }
+      } catch (err) {
+        resultBox.replaceChildren(el("div", { class: "alert bad" }, icon("x", 14), err.message || "Ошибка"));
+      } finally { syncBtn.disabled = false; }
+    });
+
+    function renderResult(r) {
+      resultBox.replaceChildren(
+        el("div", { class: "grid cols-4" },
+          el("div", { class: "kpi" }, el("div", { class: "label" }, "Устройств"), el("div", { class: "value" }, fmtNumber(r.pulled_devices))),
+          el("div", { class: "kpi" }, el("div", { class: "label" }, "Сопоставлено"), el("div", { class: "value" }, fmtNumber(r.matched))),
+          el("div", { class: "kpi" }, el("div", { class: "label" }, "Неоднозначных"), el("div", { class: "value" }, fmtNumber(r.ambiguous))),
+          el("div", { class: "kpi", style: (r.conflicts > 0 ? { borderColor: "var(--bad-bd)" } : {}) },
+            el("div", { class: "label" }, "Конфликтов"), el("div", { class: "value" }, fmtNumber(r.conflicts))),
+        ),
+        (r.details ? renderConflictDetails(r.details) : null),
+      );
+    }
+
+    function renderConflictDetails(d) {
+      const sections = [];
+      const block = (title, rows) => {
+        if (!rows || !rows.length) return;
+        sections.push(el("h3", { style: { marginTop: "16px" } }, icon("alert", 14), `${title} (${rows.length})`));
+        sections.push(el("div", { style: { overflow: "auto", marginTop: "8px" } }, el("table", { class: "table" },
+          el("tbody", {}, rows.map((x) => el("tr", {}, el("td", {}, x))))
+        )));
+      };
+      block("Неоднозначные (не назначены)", (d.ambiguous || []).map((a) => `${a.extension} — ${a.name || "?"}: ${a.reason}`));
+      block("Сотрудник с несколькими добавочными", (d.duplicate_employee || []).map((c) => `${c.employee}: ${c.extensions.join(", ")} → оставлен ${c.kept}`));
+      block("Расхождение AD и FortiVoice", (d.ad_mismatch || []).map((m) => `${m.employee}: AD ${m.ad_phone} ≠ ${m.extension}`));
+      block("Добавочные без сотрудника", (d.unmatched_extensions || []).map((u) => `${u.extension} — ${u.name || "—"}`));
+      return sections.length ? el("div", {}, ...sections) : null;
+    }
+
+    formCard.replaceChildren(
+      el("h3", {}, icon("phone", 14), "Подключение к АТС"),
+      el("div", { class: "grid cols-2" },
+        el("div", { class: "field" }, el("label", {}, "Адрес FortiVoice"), hostIn),
+        el("div", { class: "field" }, el("label", {}, "Пользователь (режим REST API)"), userIn),
+        el("div", { class: "field" }, el("label", {}, "Пароль"),
+          el("div", { class: "row", style: { gap: "8px" } }, passIn, showPass)),
+      ),
+      el("div", { class: "row", style: { marginTop: "10px", gap: "20px", flexWrap: "wrap" } },
+        el("label", { class: "checkbox" }, enabledIn, el("span", {}, "Сверять автоматически после синхронизации AD")),
+        el("label", { class: "checkbox" }, matchNameIn, el("span", {}, "Сопоставлять по имени, если номер не совпал")),
+        el("label", { class: "checkbox" }, overwriteIn, el("span", {}, "Номер FortiVoice важнее номера AD")),
+        el("label", { class: "checkbox" }, verifyIn, el("span", {}, "Проверять TLS-сертификат")),
+      ),
+      el("div", { class: "alert warn", style: { marginTop: "14px", fontSize: "12px" } }, icon("alert", 12),
+        el("div", {}, "На FortiVoice включите REST API: ",
+          el("span", { class: "mono" }, "config system global / set rest-api enable"),
+          " и у администратора Access mode → REST API.")),
+      el("hr", { style: { margin: "18px 0", border: 0, borderTop: "1px solid var(--border)" } }),
+      el("div", { class: "row between" },
+        el("div", { class: "muted", style: { fontSize: "12px" } }, icon("key", 12), " Пароль шифруется Fernet."),
+        el("div", { class: "row" }, testBtn, syncBtn, saveBtn),
+      ),
+    );
+
+    const last = cfg.last_sync;
+    opCard.replaceChildren(
+      el("h3", {}, icon("refresh", 14), "Результат сверки"),
+      last
+        ? el("div", { class: "muted", style: { fontSize: "13px", marginBottom: "6px" } },
+            `Последняя сверка: ${fmtDate(last.finished_at || last.started_at)} — `,
+            el("span", { class: "badge " + (last.status === "success" ? "ok" : last.status === "error" ? "bad" : "warn") }, last.status),
+            last.error_text ? el("div", { class: "muted", style: { marginTop: 4 } }, last.error_text) : null)
+        : el("div", { class: "muted", style: { fontSize: "13px" } }, "Сверка ещё не запускалась."),
+      resultBox,
+    );
+    if (last && last.report) renderResult({ ...last.report, matched: last.matched });
+  }
+
+  /* ---------- Page: Ring groups ---------- */
+  function parseMembers(text) {
+    return (text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((line) => {
+      const m = line.match(/^(\S+)\s*(.*)$/);
+      const first = m[1];
+      const rest = (m[2] || "").trim();
+      if (/\d/.test(first)) return { extension: first, label: rest || null };
+      return { extension: null, label: line };
+    });
+  }
+  function membersToText(members) {
+    return (members || []).map((m) => m.extension ? (m.extension + (m.label ? " " + m.label : "")) : (m.label || "")).join("\n");
+  }
+
+  async function pageRingGroups(root) {
+    const formCard = el("div", { class: "card" });
+    const listCard = el("div", { class: "card" });
+    const cont = el("div", { class: "grid", style: { gridTemplateColumns: "1fr" } }, formCard, listCard);
+    renderShell(root, cont, pageTitle("Группы дозвона",
+      "FortiVoice не отдаёт ring-группы через API — заведите их вручную или импортом CSV. Отображаются на странице справочника."));
+
+    let editingId = null;
+    const numberIn = el("input", { class: "input", placeholder: "404" });
+    const nameIn = el("input", { class: "input", placeholder: "ITSupport" });
+    const typeIn = el("input", { class: "input", placeholder: "Local" });
+    const descIn = el("input", { class: "input", placeholder: "Описание (необязательно)" });
+    const membersIn = el("textarea", { class: "input", rows: 5, style: { resize: "vertical", fontFamily: "var(--font-mono)" },
+      placeholder: "По одному добавочному в строке, напр.:\n6001\n6002 Дежурный\n6003" });
+    const saveBtn = el("button", { class: "btn primary" }, icon("save", 14), "Сохранить группу");
+    const resetBtn = el("button", { class: "btn ghost" }, icon("x", 14), "Отмена");
+    const formTitle = el("h3", {}, icon("plus", 14), "Новая группа");
+
+    const resetForm = () => {
+      editingId = null;
+      formTitle.replaceChildren(icon("plus", 14), document.createTextNode(" Новая группа"));
+      numberIn.value = ""; nameIn.value = ""; typeIn.value = ""; descIn.value = ""; membersIn.value = "";
+      resetBtn.style.display = "none";
+    };
+
+    const loadForEdit = (g) => {
+      editingId = g.id;
+      formTitle.replaceChildren(icon("save", 14), document.createTextNode(` Редактирование: ${g.number} — ${g.name}`));
+      numberIn.value = g.number || ""; nameIn.value = g.name || "";
+      typeIn.value = g.ring_type || ""; descIn.value = g.description || "";
+      membersIn.value = membersToText(g.members);
+      resetBtn.style.display = "";
+      formCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+
+    saveBtn.addEventListener("click", async () => {
+      const body = {
+        number: numberIn.value.trim(),
+        name: nameIn.value.trim(),
+        ring_type: typeIn.value.trim() || null,
+        description: descIn.value.trim() || null,
+        members: parseMembers(membersIn.value),
+      };
+      if (!body.number || !body.name) { toast("Укажите номер и название", "bad"); return; }
+      saveBtn.disabled = true;
+      try {
+        if (editingId) await api.put("/ring-groups/" + editingId, body);
+        else await api.post("/ring-groups", body);
+        toast("Сохранено");
+        resetForm();
+        renderList();
+      } catch (err) { toast(err.message || "Ошибка", "bad"); }
+      finally { saveBtn.disabled = false; }
+    });
+    resetBtn.addEventListener("click", resetForm);
+
+    // CSV import
+    const fileIn = el("input", { type: "file", accept: ".csv", style: { display: "none" } });
+    const replaceIn = el("input", { type: "checkbox" });
+    const importBtn = el("button", { class: "btn" }, icon("upload", 14), "Импорт CSV");
+    importBtn.addEventListener("click", () => fileIn.click());
+    fileIn.addEventListener("change", async () => {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("replace", replaceIn.checked ? "true" : "false");
+      try {
+        const r = await fetch("/admin/api/ring-groups/import-csv", { method: "POST", credentials: "include", body: fd });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.detail || `Ошибка импорта (HTTP ${r.status})`);
+        toast(`Импорт: создано ${data.created}, обновлено ${data.updated}`);
+        renderList();
+      } catch (err) { toast(err.message || "Ошибка импорта", "bad"); }
+      finally { fileIn.value = ""; }
+    });
+
+    formCard.replaceChildren(
+      formTitle,
+      el("div", { class: "grid cols-4" },
+        el("div", { class: "field" }, el("label", {}, "Номер"), numberIn),
+        el("div", { class: "field" }, el("label", {}, "Название"), nameIn),
+        el("div", { class: "field" }, el("label", {}, "Тип"), typeIn),
+        el("div", { class: "field" }, el("label", {}, "Описание"), descIn),
+      ),
+      el("div", { class: "field", style: { marginTop: "10px" } }, el("label", {}, "Участники (добавочные)"), membersIn),
+      el("hr", { style: { margin: "16px 0", border: 0, borderTop: "1px solid var(--border)" } }),
+      el("div", { class: "row between" },
+        el("div", { class: "row", style: { gap: "10px" } },
+          importBtn,
+          el("label", { class: "checkbox" }, replaceIn, el("span", {}, "Заменить все при импорте")),
+          fileIn,
+        ),
+        el("div", { class: "row" }, resetBtn, saveBtn),
+      ),
+      el("div", { class: "muted", style: { fontSize: "12px", marginTop: "10px" } },
+        "CSV: колонки ", el("span", { class: "mono" }, "number,name,type,members"),
+        " — участники через пробел/запятую/точку с запятой."),
+    );
+    resetBtn.style.display = "none";
+
+    async function renderList() {
+      listCard.replaceChildren(el("div", { class: "muted" }, "Загрузка…"));
+      let items;
+      try { items = (await api.get("/ring-groups")).items; }
+      catch (err) { listCard.replaceChildren(el("div", { class: "alert bad" }, err.message || "Ошибка")); return; }
+
+      if (!items.length) {
+        listCard.replaceChildren(el("h3", {}, icon("grid", 14), "Группы"),
+          el("div", { class: "muted", style: { fontSize: "13px" } }, "Пока нет ни одной группы."));
+        return;
+      }
+      const rows = items.map((g) => {
+        const memberChips = el("div", { class: "row", style: { gap: "6px", flexWrap: "wrap" } },
+          g.members.slice(0, 30).map((m) =>
+            el("span", { class: "badge " + (m.employee ? "ok" : "warn"), title: m.extension || "" },
+              m.employee ? m.employee.name : (m.label || m.extension || "?"))));
+        const editBtn = el("button", { class: "btn", onclick: () => loadForEdit(g) }, icon("save", 13), "Изм.");
+        const delBtn = el("button", { class: "btn danger", onclick: async () => {
+          if (!confirm(`Удалить группу ${g.number} — ${g.name}?`)) return;
+          try { await api.del("/ring-groups/" + g.id); toast("Удалено"); renderList(); }
+          catch (err) { toast(err.message || "Ошибка", "bad"); }
+        } }, icon("trash", 13));
+        return el("div", { class: "rg-admin-row" },
+          el("div", { class: "rg-admin-head" },
+            el("span", { class: "rg-admin-num" }, g.number),
+            el("div", { style: { minWidth: 0, flex: 1 } },
+              el("div", { class: "rg-admin-name" }, g.name,
+                g.ring_type ? el("span", { class: "badge", style: { marginLeft: "8px" } }, g.ring_type) : null),
+              el("div", { class: "muted", style: { fontSize: "12px" } },
+                `${g.matched_count}/${g.member_count} сопоставлено · источник: ${g.source}`)),
+            el("div", { class: "row" }, editBtn, delBtn)),
+          memberChips,
+        );
+      });
+      listCard.replaceChildren(el("h3", {}, icon("grid", 14), `Группы (${items.length})`), ...rows);
+    }
+
+    renderList();
+  }
+
   /* ---------- Router ---------- */
   function renderPage(root) {
     switch (state.page) {
       case "dashboard":  return pageDashboard(root);
       case "ad":         return pageAD(root);
+      case "fortivoice": return pageFortivoice(root);
       case "sync":       return pageSync(root);
       case "duplicates": return pageDuplicates(root);
+      case "ringgroups": return pageRingGroups(root);
       case "branding":   return pageBranding(root);
       case "users":      return pageUsers(root);
       case "account":    return pageAccount(root);

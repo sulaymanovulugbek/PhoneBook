@@ -474,13 +474,14 @@ IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 [ -n "${IP:-}" ] || IP="$(ip route get 1 2>/dev/null | awk '{print $7; exit}')"
 [ -n "${IP:-}" ] || IP="<server-ip>"
 
+VER="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || echo '')"
 echo
 echo "════════════════════════════════════════════════════════════════════"
-printf "  %sApexBank Directory установлен и работает%s\n" "$c_g" "$c_n"
+printf "  %sApexBank Directory установлен и работает%s%s\n" "$c_g" "${VER:+ (v$VER)}" "$c_n"
 echo "════════════════════════════════════════════════════════════════════"
 echo
 echo "  Frontend:   http://${IP}/"
-echo "  Admin:      http://${IP}/admin/        (admin / admin → смените!)"
+echo "  Admin:      http://${IP}/admin/   (первый вход → экран настройки: задайте логин/пароль)"
 echo "  API:        http://${IP}/api/employees/"
 echo
 echo "  Порты:      api → :$PORT_API, admin → :$PORT_ADMIN, nginx → :80"
@@ -488,6 +489,8 @@ echo
 echo "  Управление: phonebook status / --watch"
 echo "              phonebook logs [api|admin|nginx|health|all]"
 echo "              phonebook restart / sync / backup / restore / health"
+echo "              phonebook update --source <dir>   # обновление со снапшотом"
+echo "              phonebook rollback                # полный откат обновления"
 echo
 echo "  Авто:       healthcheck каждые 5 мин, backup ежедневно в 03:30"
 echo "  Логи:       journalctl -fu phonebook-api -u phonebook-admin"

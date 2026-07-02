@@ -33,6 +33,10 @@ def _ensure_column(table: str, column: str, ddl_type: str) -> None:
 
 # Lazy schema migrations for columns added after the initial release.
 _ensure_column("employees", "manager", "TEXT")
+_ensure_column("employees", "fortivoice_ext", "TEXT")
+_ensure_column("employees", "fortivoice_matched_by", "TEXT")
+_ensure_column("sync_logs", "kind", "TEXT DEFAULT 'ad'")
+_ensure_column("sync_logs", "detail_json", "TEXT")
 
 
 def get_db():

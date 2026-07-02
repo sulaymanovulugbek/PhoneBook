@@ -72,20 +72,28 @@ print(sync_ad())
         exec bash "$DEPLOY_DIR/healthcheck.sh"
         ;;
     update)
+        # Обновление через update.sh: полный снапшот (код+данные+unit'ы+nginx)
+        # ДО обновления и авто-откат при сбое. Источник нового кода:
+        #   phonebook update --source /root/phonebook-new   (распакованный tar.gz)
+        #   phonebook update --ref v1.2.0                    (git-репозиторий)
+        #   SOURCE_DIR=/root/phonebook-new phonebook update
         [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
-        # Re-run install.sh from the deploy dir (it picks up code in its own repo).
-        # Caller is expected to have extracted a fresh tarball already.
-        SRC="${SOURCE_DIR:-}"
-        if [ -z "$SRC" ] && [ -f "$DEPLOY_DIR/install.sh" ]; then
-            SRC="$DEPLOY_DIR"
+        if [ -n "${SOURCE_DIR:-}" ] && [ $# -eq 0 ]; then
+            exec bash "$DEPLOY_DIR/update.sh" --source "$SOURCE_DIR"
         fi
-        [ -n "$SRC" ] && [ -f "$SRC/install.sh" ] || { echo "Не нашёл install.sh. SOURCE_DIR=$SRC"; exit 1; }
-        exec bash "$SRC/install.sh"
+        exec bash "$DEPLOY_DIR/update.sh" "$@"
+        ;;
+    rollback)
+        # Полный откат к последнему (или указанному) снапшоту обновления.
+        [ "$(id -u)" -eq 0 ] || { echo "Запустите как root."; exit 1; }
+        exec bash "$DEPLOY_DIR/update.sh" --rollback "$@"
         ;;
     info)
+        echo "VERSION:      $(cat "$INSTALL_DIR/VERSION" 2>/dev/null || echo '—')"
         echo "INSTALL_DIR:  $INSTALL_DIR"
         echo "DEPLOY_DIR:   $DEPLOY_DIR"
         echo "BACKUP_ROOT:  ${BACKUP_ROOT:-/var/backups/phonebook}"
+        echo "SNAPSHOTS:    ${BACKUP_ROOT:-/var/backups/phonebook}/updates"
         echo "DB:           $INSTALL_DIR/backend/employees.db"
         echo "KEY:          $INSTALL_DIR/backend/.admin_key"
         echo
@@ -105,7 +113,8 @@ phonebook — управление справочником ApexBank
   backup              Снимок данных (employees.db + ключ + брендинг)
   restore [path]      Восстановить из бэкапа (по умолч. latest)
   health              Прогнать healthcheck.sh вручную
-  update              Запустить install.sh заново (после распаковки нового tar.gz)
+  update [--source D|--ref R]  Обновить с полным снапшотом и авто-откатом
+  rollback [snap]     Полный откат к снапшоту обновления (по умолч. последний)
   info                Пути и версии
 EOF
         ;;
