@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import EmployeesGrid from "./EmployeesGrid";
 import EmployeeDrawer from "./EmployeeDrawer";
+import RingGroups from "./RingGroups";
 import { useLang } from "./i18n";
 import { buildHaystack, matchHaystack } from "./translit";
 import { BuildingIcon, SearchIcon, FolderIcon, TeamIcon, UserIcon } from "./icons";
@@ -127,6 +128,8 @@ export default function DirectoryView() {
 
   const [treeRaw, setTreeRaw] = useState([]);
   const [allEmployees, setAllEmployees] = useState([]);
+  const [ringGroups, setRingGroups] = useState([]);
+  const [centerView, setCenterView] = useState("people"); // people | groups
   const [loading, setLoading] = useState(true);
 
   const [treeQuery, setTreeQuery] = useState("");
@@ -146,19 +149,22 @@ export default function DirectoryView() {
     let cancelled = false;
     async function load() {
       try {
-        const [ouRes, empRes] = await Promise.all([
+        const [ouRes, empRes, rgRes] = await Promise.all([
           axios.get("/api/ou-tree/"),
           axios.get("/api/employees/"),
+          axios.get("/api/ring-groups/").catch(() => ({ data: [] })),
         ]);
         if (cancelled) return;
         const tree = buildTree(ouRes.data);
         setTreeRaw(tree);
         setAllEmployees(Array.isArray(empRes.data) ? empRes.data : []);
+        setRingGroups(Array.isArray(rgRes.data) ? rgRes.data : []);
         setExpandedKeys(defaultExpandedTo(tree, DEFAULT_EXPAND_DEPTH));
       } catch (e) {
         if (!cancelled) {
           setTreeRaw([]);
           setAllEmployees([]);
+          setRingGroups([]);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -242,6 +248,13 @@ export default function DirectoryView() {
   const onPickEmployee = (emp) => { setSelectedEmployee(emp); setEmpOpen(true); };
   const onPickColleague = (emp) => { setSelectedEmployee(emp); };
 
+  // Ring-group members carry only a brief employee record; open the drawer with
+  // the full directory entry (email, manager, colleagues) when we can find it.
+  const onPickRingMember = (brief) => {
+    const full = allEmployees.find((e) => e.id === brief.id) || brief;
+    onPickEmployee(full);
+  };
+
   return (
     <div className="ab-layoutWide">
       {/* LEFT: branch tree */}
@@ -297,16 +310,44 @@ export default function DirectoryView() {
 
       {/* CENTER */}
       <section className="ab-panel ab-contentWide">
-        <EmployeesGrid
-          loading={loading}
-          data={displayedEmployees}
-          allEmployees={allEmployees}
-          departments={deptOptions}
-          selectedDeptKey={selectedDeptKey}
-          selectedDeptLabel={selectedDeptLabel}
-          onPickDepartment={onPickDepartment}
-          onPickEmployee={onPickEmployee}
-        />
+        {ringGroups.length > 0 && (
+          <div className="ab-viewToggle">
+            <button
+              type="button"
+              className={centerView === "people" ? "is-active" : ""}
+              onClick={() => setCenterView("people")}
+            >
+              <UserIcon size={14} /> {t("viewPeople")}
+            </button>
+            <button
+              type="button"
+              className={centerView === "groups" ? "is-active" : ""}
+              onClick={() => setCenterView("groups")}
+            >
+              <TeamIcon size={14} /> {t("viewGroups")}
+              <span className="ab-vt-badge">{ringGroups.length}</span>
+            </button>
+          </div>
+        )}
+
+        {centerView === "groups" && ringGroups.length > 0 ? (
+          <RingGroups
+            groups={ringGroups}
+            loading={loading}
+            onPickEmployee={onPickRingMember}
+          />
+        ) : (
+          <EmployeesGrid
+            loading={loading}
+            data={displayedEmployees}
+            allEmployees={allEmployees}
+            departments={deptOptions}
+            selectedDeptKey={selectedDeptKey}
+            selectedDeptLabel={selectedDeptLabel}
+            onPickDepartment={onPickDepartment}
+            onPickEmployee={onPickEmployee}
+          />
+        )}
       </section>
 
       {/* RIGHT — split: depts top, sections bottom */}

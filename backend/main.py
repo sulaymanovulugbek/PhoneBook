@@ -4,6 +4,7 @@ The admin app (port 8001) owns all configuration.
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import re
@@ -11,7 +12,7 @@ from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sqlalchemy import create_engine
@@ -76,13 +77,33 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="ApexBank Directory API", lifespan=lifespan)
 
+# `*` origins and credentials are mutually exclusive per the CORS spec (and
+# browsers reject the combo). Default to open, credential-less access (the
+# directory is read-only); set CORS_ORIGINS to a comma-separated allow-list to
+# opt into credentialed cross-origin requests.
+_cors_env = os.getenv("CORS_ORIGINS", "").strip()
+if _cors_env:
+    _origins = [o.strip() for o in _cors_env.split(",") if o.strip()]
+    _allow_credentials = True
+else:
+    _origins = ["*"]
+    _allow_credentials = False
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=_origins,
+    allow_credentials=_allow_credentials,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resp
 
 
 # =====================================================================
@@ -225,7 +246,10 @@ def _build_inheritance_maps(employees) -> tuple[dict[str, str], dict[str, str]]:
     manager_phones: dict[str, str] = {}
     dept_counter: dict[str, Counter] = defaultdict(Counter)
     for e in employees:
-        own_phone = (e.phone or "").strip()
+        # Effective phone = FortiVoice-confirmed extension if we have one,
+        # otherwise the raw AD number. Inheritance uses the effective value so
+        # subordinates inherit the number that's actually shown on the card.
+        own_phone = ((e.fortivoice_ext or "") or (e.phone or "")).strip()
         if not own_phone:
             continue
         if e.name:
@@ -244,24 +268,33 @@ def _emp_dict(
     dept_phones: dict[str, str],
     dept_display: dict[str, str],
 ) -> dict:
+    fv_ext = (e.fortivoice_ext or "").strip()
     own_phone = (e.phone or "").strip()
-    phone = own_phone
     inherited = False
     inherited_from: str | None = None
 
-    if not own_phone:
-        if e.manager:
-            cand = manager_phones.get(e.manager.strip().lower())
-            if cand:
-                phone = cand
-                inherited = True
-                inherited_from = "manager"
-        if not inherited and e.department:
-            cand = dept_phones.get(_canon_dept_key(e.department))
-            if cand:
-                phone = cand
-                inherited = True
-                inherited_from = "department"
+    if fv_ext:
+        # Confirmed against FortiVoice — authoritative internal number.
+        phone = fv_ext
+        phone_source = "fortivoice"
+    else:
+        phone = own_phone
+        phone_source = "ad" if own_phone else None
+        if not own_phone:
+            if e.manager:
+                cand = manager_phones.get(e.manager.strip().lower())
+                if cand:
+                    phone = cand
+                    inherited = True
+                    inherited_from = "manager"
+                    phone_source = "manager"
+            if not inherited and e.department:
+                cand = dept_phones.get(_canon_dept_key(e.department))
+                if cand:
+                    phone = cand
+                    inherited = True
+                    inherited_from = "department"
+                    phone_source = "department"
 
     raw_dept = (e.department or "").strip()
     canonical_dept = dept_display.get(raw_dept, raw_dept)
@@ -272,6 +305,8 @@ def _emp_dict(
         "phone": phone,
         "phone_inherited": inherited,
         "phone_inherited_from": inherited_from,
+        "phone_source": phone_source,
+        "fortivoice_ext": fv_ext or None,
         "email": e.email,
         "title": e.title,
         "department": canonical_dept,
@@ -326,9 +361,26 @@ def get_ou_tree():
         session.close()
 
 
+@app.get("/api/ring-groups/")
+def get_ring_groups():
+    """Ring/hunt groups with members resolved to directory employees.
+    Consumed by the directory's Ring Groups panel."""
+    import ringgroups
+    session = Session()
+    try:
+        return ringgroups.serialize_all(session)
+    finally:
+        session.close()
+
+
 @app.post("/api/sync/")
-def sync_now():
-    """Convenience endpoint kept for backwards compatibility."""
+def sync_now(x_sync_token: str | None = Header(default=None)):
+    """Manual sync trigger. Disabled unless SYNC_TRIGGER_TOKEN is configured and
+    supplied via the X-Sync-Token header (the admin app has its own
+    authenticated /admin/api/sync/run). Prevents anonymous sync triggering."""
+    expected = os.getenv("SYNC_TRIGGER_TOKEN", "")
+    if not expected or not x_sync_token or not hmac.compare_digest(x_sync_token, expected):
+        raise HTTPException(403, "Sync trigger disabled or token invalid")
     return sync_ad()
 
 
@@ -390,12 +442,21 @@ def public_branding():
     }
 
 
+# Served with nosniff + a locked-down CSP/sandbox so that even a crafted SVG
+# cannot execute script if opened directly. (Uploads are also sanitized.)
+_IMG_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "Content-Disposition": "inline",
+}
+
+
 @app.get("/api/branding/logo")
 def public_logo():
     p = brand.current_file("logo")
     if not p:
         raise HTTPException(404, "Logo not set")
-    return FileResponse(str(p))
+    return FileResponse(str(p), headers=_IMG_HEADERS)
 
 
 @app.get("/api/branding/favicon")
@@ -403,4 +464,4 @@ def public_favicon():
     p = brand.current_file("favicon")
     if not p:
         raise HTTPException(404, "Favicon not set")
-    return FileResponse(str(p))
+    return FileResponse(str(p), headers=_IMG_HEADERS)

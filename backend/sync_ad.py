@@ -11,19 +11,22 @@ LDAP_BASES) are gone — the values they used to hold were one-time seeded by
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import traceback
 from datetime import datetime
 from typing import Any
 
-from ldap3 import Server, Connection, ALL
+log = logging.getLogger("apex.sync")
+
 from ldap3.utils.dn import parse_dn
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from models import Base, Employee, EmployeePresence, SyncLog
 from admin import settings_store as ss
+from admin.ldap_test import build_connection
 
 
 DB_PATH = os.getenv("DB_PATH", "sqlite:///employees.db")
@@ -118,8 +121,10 @@ def sync_ad() -> dict[str, Any]:
             _finish_log(session, log, status="skipped", err="AD not configured")
             return {"status": "skipped", "reason": "not_configured"}
 
-        server = Server(cfg["server"], get_info=ALL)
-        conn = Connection(server, cfg["user"], cfg["password"], auto_bind=True)
+        conn = build_connection(
+            cfg["server"], cfg["user"], cfg["password"],
+            start_tls=bool(cfg.get("start_tls")), timeout=15,
+        )
 
         sams_in_ad: set[str] = set()
         processed = 0
@@ -233,6 +238,18 @@ def sync_ad() -> dict[str, Any]:
             pass
 
         _finish_log(session, log, status="success", employees=processed)
+
+        # Best-effort: reconcile phone numbers against FortiVoice. Runs in its
+        # own session and writes its own sync_logs row; never fails the AD sync.
+        try:
+            fv = ss.get_fortivoice_config(session)
+            if fv["enabled"] and fv["host"] and fv["user"] and fv["password"]:
+                from fortivoice_sync import reconcile as fv_reconcile
+                res = fv_reconcile()
+                log.info("FortiVoice reconcile: %s", res.get("status"))
+        except Exception as e:
+            log.warning("FortiVoice reconcile skipped (non-fatal): %s", e)
+
         return {"status": "success", "employees": processed}
 
     except Exception as e:

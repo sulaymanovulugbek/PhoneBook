@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,18 @@ from .routes import router as api_router
 HERE = Path(__file__).resolve().parent
 STATIC_DIR = HERE / "static"
 
+# Admin app is same-origin (SPA + API). CSP is strict — the SPA is vanilla JS
+# with a small inline theme-guard in admin.html, so 'unsafe-inline' is needed
+# for style/script but no external origins are allowed.
+_CSP = (
+    "default-src 'self'; "
+    "img-src 'self' data: blob:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; "
+    "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+)
+
 app = FastAPI(title="ApexBank Directory · Admin", docs_url=None, redoc_url=None)
 
 app.add_middleware(
@@ -33,20 +45,28 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Content-Security-Policy", _CSP)
+    resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    return resp
+
+
 @app.on_event("startup")
 def _startup() -> None:
     db = SessionLocal()
     try:
         result = bs.run_all(db)
         if result.get("seeded_admin"):
-            print(
-                "\n[admin] Создан администратор по умолчанию:\n"
-                f"        логин: {bs.DEFAULT_ADMIN_USERNAME}\n"
-                f"        пароль: {bs.DEFAULT_ADMIN_PASSWORD}\n"
-                "        Войдите и смените пароль в Настройки → Аккаунт.\n"
-            )
+            print("[admin] Администратор создан из ADMIN_BOOTSTRAP_* переменных окружения.")
+        elif not bs.has_any_admin(db):
+            print("[admin] Администраторов нет — откройте /admin/ и пройдите первичную настройку.")
         if result.get("seeded_ad"):
-            print("[admin] AD/LDAP настройки загружены из дефолтов (encrypted в SQLite).")
+            print("[admin] AD/LDAP настройки загружены из AD_SEED_* (encrypted в SQLite).")
     finally:
         db.close()
 

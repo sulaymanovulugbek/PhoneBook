@@ -6,6 +6,7 @@ and rotation become trivial: ``DELETE FROM admin_sessions WHERE …``.
 """
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import datetime, timedelta
 
@@ -17,6 +18,11 @@ from models import AdminUser, AdminSession
 
 SESSION_TTL_HOURS = 12
 SESSION_COOKIE = "ab_admin_session"
+
+
+def _hash_token(token: str) -> str:
+    """Session tokens are stored hashed so a DB leak can't be replayed."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 # -------- password --------
@@ -75,11 +81,16 @@ def authenticate(db: Session, username: str, password: str) -> AdminUser | None:
 
 def issue_session(db: Session, user: AdminUser, *, ip: str | None = None,
                   user_agent: str | None = None,
-                  ttl_hours: int = SESSION_TTL_HOURS) -> AdminSession:
-    token = secrets.token_urlsafe(32)
+                  ttl_hours: int = SESSION_TTL_HOURS) -> str:
+    """Create a session and return the RAW token (store only its hash).
+
+    The caller sets the raw token as an HTTP-only cookie; it is never persisted
+    in plaintext, so read access to employees.db does not yield usable sessions.
+    """
+    raw_token = secrets.token_urlsafe(32)
     now = datetime.utcnow()
     sess = AdminSession(
-        token=token,
+        token=_hash_token(raw_token),
         user_id=user.id,
         created_at=now,
         expires_at=now + timedelta(hours=ttl_hours),
@@ -89,13 +100,13 @@ def issue_session(db: Session, user: AdminUser, *, ip: str | None = None,
     )
     db.add(sess)
     db.commit()
-    return sess
+    return raw_token
 
 
 def resolve_session(db: Session, token: str) -> tuple[AdminSession, AdminUser] | None:
     if not token:
         return None
-    sess: AdminSession | None = db.get(AdminSession, token)
+    sess: AdminSession | None = db.get(AdminSession, _hash_token(token))
     if not sess:
         return None
     if sess.expires_at <= datetime.utcnow():
@@ -116,7 +127,7 @@ def resolve_session(db: Session, token: str) -> tuple[AdminSession, AdminUser] |
 def revoke_session(db: Session, token: str) -> None:
     if not token:
         return
-    sess = db.get(AdminSession, token)
+    sess = db.get(AdminSession, _hash_token(token))
     if sess:
         db.delete(sess)
         db.commit()

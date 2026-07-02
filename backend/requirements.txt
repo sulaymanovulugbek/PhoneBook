@@ -7,4 +7,5 @@ cryptography>=42.0
 bcrypt>=4.0
 pydantic>=2.6
 python-multipart>=0.0.9
+requests>=2.31              # FortiVoice REST client
 eval_type_backport>=0.2     # PEP 604 (X | None) on Python 3.9
