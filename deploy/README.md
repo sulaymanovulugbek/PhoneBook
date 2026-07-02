@@ -281,18 +281,34 @@ venv + собранный фронт + данные + systemd-unit'ы + nginx) �
 источника. Если установщик упал **или** сервис не поднялся — выполняется
 **полный откат** (код и данные) и рестарт.
 
+**Онлайн, одной командой (репозиторий публичный — авторизация не нужна).**
+Скрипт скачивается напрямую и сам тянет релиз с GitHub:
+
 ```bash
-# 1) доставить новый релиз на сервер и распаковать, напр. в /root/phonebook-new
-tar xzf phonebook-1.1.0.tar.gz -C /root/phonebook-new --strip-components=1
+# последний релиз
+curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
+  | sudo bash -s -- --release latest
 
-# 2) обновить (снапшот делается автоматически)
+# конкретный релиз/тег
+curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
+  | sudo bash -s -- --release v1.1.1
+```
+
+Внутри `--release` без токена скачивает `https://github.com/<repo>/archive/refs/tags/<tag>.tar.gz`,
+распаковывает во временный каталог и обновляет из него (снапшот — автоматически).
+
+**Офлайн / вручную:**
+
+```bash
+# из распакованного tar.gz
+tar xzf phonebook-1.1.1.tar.gz -C /root/phonebook-new --strip-components=1
 sudo phonebook update --source /root/phonebook-new
-#    или из git-репозитория установки:
-sudo bash /opt/phonebook/deploy/update.sh --ref v1.1.0
+# или из git-репозитория установки:
+sudo bash /opt/phonebook/deploy/update.sh --ref v1.1.1
 
-# 3) если что-то не так — полный откат к предыдущему состоянию
-sudo phonebook rollback              # последний снапшот
-sudo phonebook rollback 2026-07-02_1200   # конкретный снапшот
+# откат к предыдущему состоянию (код + данные)
+sudo phonebook rollback                    # последний снапшот
+sudo phonebook rollback 2026-07-02_1200    # конкретный снапшот
 sudo bash /opt/phonebook/deploy/update.sh --list   # список снапшотов
 ```
 
