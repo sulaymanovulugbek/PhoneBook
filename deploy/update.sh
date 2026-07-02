@@ -2,10 +2,11 @@
 # =============================================================================
 # ApexBank Directory — безопасное обновление с ПОЛНЫМ снапшотом и откатом.
 #
-# Онлайн (репозиторий публичный — БЕЗ авторизации; скрипт сам качает релиз):
+# Онлайн (репозиторий публичный — БЕЗ авторизации; скрипт сам тянет код):
 #   curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
 #     | sudo bash -s -- --release latest
-#   sudo bash deploy/update.sh --release v1.1.0  # конкретный релиз/тег/ветка
+#   sudo bash deploy/update.sh --release v1.1.0  # tarball релиза/тега/ветки
+#   sudo bash deploy/update.sh --git latest      # git clone (public) и обновить
 #
 # Офлайн / локально:
 #   sudo bash deploy/update.sh                  # обновить из ЭТОГО каталога
@@ -62,10 +63,12 @@ print_help() {
     cat <<'EOF'
 ApexBank Directory — безопасное обновление с полным снапшотом и откатом.
 
-Онлайн (публично, без авторизации — скрипт сам качает релиз с GitHub):
+Онлайн (публично, без авторизации — скрипт сам тянет код с GitHub):
   curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
     | sudo bash -s -- --release latest
-  sudo bash update.sh --release v1.1.0     # конкретный релиз / тег / ветка
+  sudo bash update.sh --release v1.1.0     # tarball релиза/тега/ветки
+  sudo bash update.sh --git latest         # git clone (public) и обновить
+  sudo bash update.sh --git v1.1.0         # git clone конкретного тега/ветки
 
 Локально:
   sudo bash deploy/update.sh               # обновить из этого каталога
@@ -85,12 +88,14 @@ MODE="update"
 SOURCE=""
 REF=""
 RELEASE=""
+GIT_REF=""
 SNAP_ARG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --source)  SOURCE="${2:-}"; shift 2 ;;
         --ref)     REF="${2:-}"; shift 2 ;;
         --release) RELEASE="${2:-latest}"; shift 2 ;;
+        --git)     if [ $# -gt 1 ] && [ "${2:0:2}" != "--" ]; then GIT_REF="$2"; shift 2; else GIT_REF="latest"; shift; fi ;;
         --repo)    REPO="${2:-}"; shift 2 ;;
         --rollback) MODE="rollback"; shift; if [ $# -gt 0 ] && [ "${1:0:2}" != "--" ]; then SNAP_ARG="$1"; shift; fi ;;
         --list)    MODE="list"; shift ;;
@@ -113,23 +118,23 @@ verify_health() {
     [ "$ok_api" -eq 1 ] && [ "$ok_admin" -eq 1 ] && [ "$ok_nginx" -eq 1 ]
 }
 
-# --- download a release/tag/branch from GitHub (public, no auth) --------------
-# Echoes the extracted source dir. Uses only curl + tar (already required).
+# --- resolve the latest published release tag (public API, no auth) -----------
+resolve_latest_tag() {
+    local t
+    t="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+         | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name" *: *"([^"]+)".*/\1/')"
+    [ -n "$t" ] || fail "не удалось определить latest release (API rate-limit? укажите тег явно)"
+    echo "$t"
+}
+
+# --- download a release/tag/branch TARBALL from GitHub (public, no auth) -------
+# Echoes the extracted source dir. Uses only curl + tar.
 download_release() {
     local ref="$1" tmp url d
     command -v curl >/dev/null 2>&1 || fail "нужен curl для --release"
     command -v tar  >/dev/null 2>&1 || fail "нужен tar для --release"
+    [ "$ref" = "latest" ] && { log "Определяю последний релиз $REPO…" >&2; ref="$(resolve_latest_tag)"; log "Последний релиз: $ref" >&2; }
     tmp="$(mktemp -d)"; TMP_DIRS+=("$tmp")
-
-    if [ "$ref" = "latest" ]; then
-        log "Определяю последний релиз $REPO…" >&2
-        ref="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-               | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name" *: *"([^"]+)".*/\1/')"
-        [ -n "$ref" ] || fail "не удалось определить latest (API rate-limit? укажите --release <tag>)"
-        log "Последний релиз: $ref" >&2
-    fi
-
-    # Try tag first, then branch.
     for url in \
         "https://github.com/$REPO/archive/refs/tags/$ref.tar.gz" \
         "https://github.com/$REPO/archive/refs/heads/$ref.tar.gz"; do
@@ -143,6 +148,23 @@ download_release() {
         fi
     done
     fail "не удалось скачать релиз '$ref' из $REPO (проверьте тег/ветку и доступ в интернет)"
+}
+
+# --- CLONE the repo from GitHub via git (public, no auth) ---------------------
+# Shallow-clones the given tag/branch (default: latest release) into a temp dir.
+download_via_git() {
+    local ref="$1" tmp url
+    command -v git >/dev/null 2>&1 || fail "нужен git для --git"
+    [ "$ref" = "latest" ] && { log "Определяю последний релиз $REPO…" >&2; ref="$(resolve_latest_tag)"; log "Последний релиз: $ref" >&2; }
+    tmp="$(mktemp -d)"; TMP_DIRS+=("$tmp")
+    url="https://github.com/$REPO.git"
+    log "git clone --depth 1 --branch $ref $url" >&2
+    if ! git clone --depth 1 --branch "$ref" "$url" "$tmp/src" >/dev/null 2>&1; then
+        log "Тег/ветку '$ref' не нашёл — клонирую ветку по умолчанию" >&2
+        git clone --depth 1 "$url" "$tmp/src" >/dev/null 2>&1 || fail "git clone не удался: $url"
+    fi
+    [ -f "$tmp/src/deploy/install.sh" ] || fail "в клоне нет deploy/install.sh"
+    echo "$tmp/src"
 }
 
 # --- full snapshot ------------------------------------------------------------
@@ -292,12 +314,16 @@ case "$MODE" in
   update)
     [ -d "$INSTALL_DIR/backend" ] || fail "Установка не найдена в $INSTALL_DIR — сначала install.sh."
 
-    # Determine the new source (priority: --release > --ref > --source > this checkout)
+    # Determine the new source (priority: --release > --git > --ref > --source > this checkout)
     NEW_SRC=""
     if [ -n "$RELEASE" ]; then
         step "Загрузка релиза $RELEASE из $REPO"
         NEW_SRC="$(download_release "$RELEASE")"
         ok "Скачано и распаковано: $NEW_SRC"
+    elif [ -n "$GIT_REF" ]; then
+        step "git clone $REPO @ $GIT_REF"
+        NEW_SRC="$(download_via_git "$GIT_REF")"
+        ok "Склонировано: $NEW_SRC"
     elif [ -n "$REF" ]; then
         [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ] || fail "--ref требует git-репозиторий (или используйте --release)"
         step "git fetch + checkout $REF"

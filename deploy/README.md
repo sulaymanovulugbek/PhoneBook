@@ -282,20 +282,28 @@ venv + собранный фронт + данные + systemd-unit'ы + nginx) �
 **полный откат** (код и данные) и рестарт.
 
 **Онлайн, одной командой (репозиторий публичный — авторизация не нужна).**
-Скрипт скачивается напрямую и сам тянет релиз с GitHub:
+Скрипт скачивается напрямую и сам тянет код с GitHub:
 
 ```bash
-# последний релиз
+# последний релиз (tarball)
 curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
   | sudo bash -s -- --release latest
 
-# конкретный релиз/тег
+# либо клонированием из git (тоже без авторизации)
 curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
-  | sudo bash -s -- --release v1.1.1
+  | sudo bash -s -- --git latest
+
+# конкретный релиз/тег
+sudo bash /opt/phonebook/deploy/update.sh --release v1.1.2
+sudo bash /opt/phonebook/deploy/update.sh --git v1.1.2
 ```
 
-Внутри `--release` без токена скачивает `https://github.com/<repo>/archive/refs/tags/<tag>.tar.gz`,
-распаковывает во временный каталог и обновляет из него (снапшот — автоматически).
+Два способа тянуть код с GitHub (оба без токена — репозиторий публичный):
+- `--release <tag|latest>` — качает `archive/refs/tags/<tag>.tar.gz` (нужны `curl`+`tar`);
+- `--git <ref|latest>` — `git clone --depth 1` тега/ветки (нужен `git`).
+
+Дальше единый путь: временный каталог → полный снапшот → `install.sh` → проверка,
+при сбое — полный откат. `--repo OWNER/NAME` — для форков/зеркал.
 
 **Офлайн / вручную:**
 
