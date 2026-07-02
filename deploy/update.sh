@@ -2,6 +2,12 @@
 # =============================================================================
 # ApexBank Directory — безопасное обновление с ПОЛНЫМ снапшотом и откатом.
 #
+# Онлайн (репозиторий публичный — БЕЗ авторизации; скрипт сам качает релиз):
+#   curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
+#     | sudo bash -s -- --release latest
+#   sudo bash deploy/update.sh --release v1.1.0  # конкретный релиз/тег/ветка
+#
+# Офлайн / локально:
 #   sudo bash deploy/update.sh                  # обновить из ЭТОГО каталога
 #   sudo bash deploy/update.sh --source /path   # обновить из распакованного tar.gz
 #   sudo bash deploy/update.sh --ref v1.1.0     # git fetch+checkout в репозитории, затем обновить
@@ -28,9 +34,22 @@ PORT_API="${PORT_API:-8000}"
 PORT_ADMIN="${PORT_ADMIN:-8001}"
 SNAP_ROOT="$BACKUP_ROOT/updates"
 MAX_SNAPSHOTS="${MAX_SNAPSHOTS:-5}"
+REPO="${PHONEBOOK_REPO:-sulaymanovulugbek/PhoneBook}"
 
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-REPO_DIR="$(dirname "$SCRIPT_DIR")"
+# Resolve our own location — but tolerate being piped in (curl | bash), where
+# there is no script file on disk. In that case --release must be used.
+SCRIPT_SELF="${BASH_SOURCE[0]:-$0}"
+if [ -f "$SCRIPT_SELF" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$SCRIPT_SELF")")" && pwd)"
+    REPO_DIR="$(dirname "$SCRIPT_DIR")"
+else
+    SCRIPT_DIR=""; REPO_DIR=""
+fi
+
+# Temp dirs cleaned on exit (downloaded release archives).
+TMP_DIRS=()
+cleanup() { local d; for d in "${TMP_DIRS[@]:-}"; do [ -n "$d" ] && rm -rf -- "$d" 2>/dev/null || true; done; }
+trap cleanup EXIT
 
 c_g=$'\e[1;32m'; c_y=$'\e[1;33m'; c_r=$'\e[1;31m'; c_c=$'\e[1;36m'; c_n=$'\e[0m'
 log()  { printf "%s▸%s %s\n" "$c_c" "$c_n" "$*"; }
@@ -39,18 +58,43 @@ warn() { printf "%s!%s %s\n" "$c_y" "$c_n" "$*"; }
 fail() { printf "%s✗%s %s\n" "$c_r" "$c_n" "$*"; exit 1; }
 step() { echo; printf "%s━━━ %s ━━━%s\n" "$c_c" "$*" "$c_n"; }
 
+print_help() {
+    cat <<'EOF'
+ApexBank Directory — безопасное обновление с полным снапшотом и откатом.
+
+Онлайн (публично, без авторизации — скрипт сам качает релиз с GitHub):
+  curl -fsSL https://raw.githubusercontent.com/sulaymanovulugbek/PhoneBook/main/deploy/update.sh \
+    | sudo bash -s -- --release latest
+  sudo bash update.sh --release v1.1.0     # конкретный релиз / тег / ветка
+
+Локально:
+  sudo bash deploy/update.sh               # обновить из этого каталога
+  sudo bash deploy/update.sh --source DIR  # из распакованного tar.gz
+  sudo bash deploy/update.sh --ref REF     # git checkout REF в репозитории установки
+
+Откат / служебное:
+  sudo bash deploy/update.sh --rollback [snap]   # полный откат (код + данные)
+  sudo bash deploy/update.sh --list              # список снапшотов
+
+Опции: --repo OWNER/NAME  (по умолчанию sulaymanovulugbek/PhoneBook)
+EOF
+}
+
 # --- arg parsing --------------------------------------------------------------
 MODE="update"
 SOURCE=""
 REF=""
+RELEASE=""
 SNAP_ARG=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --source) SOURCE="${2:-}"; shift 2 ;;
-        --ref)    REF="${2:-}"; shift 2 ;;
+        --source)  SOURCE="${2:-}"; shift 2 ;;
+        --ref)     REF="${2:-}"; shift 2 ;;
+        --release) RELEASE="${2:-latest}"; shift 2 ;;
+        --repo)    REPO="${2:-}"; shift 2 ;;
         --rollback) MODE="rollback"; shift; if [ $# -gt 0 ] && [ "${1:0:2}" != "--" ]; then SNAP_ARG="$1"; shift; fi ;;
-        --list)   MODE="list"; shift ;;
-        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --list)    MODE="list"; shift ;;
+        -h|--help) print_help; exit 0 ;;
         *) fail "Неизвестный аргумент: $1 (см. --help)" ;;
     esac
 done
@@ -67,6 +111,38 @@ verify_health() {
     curl -fsS --max-time 5 "http://127.0.0.1:$PORT_ADMIN/admin/api/status" >/dev/null 2>&1 && ok_admin=1
     curl -fsS --max-time 5 "http://127.0.0.1/healthz"                     >/dev/null 2>&1 && ok_nginx=1
     [ "$ok_api" -eq 1 ] && [ "$ok_admin" -eq 1 ] && [ "$ok_nginx" -eq 1 ]
+}
+
+# --- download a release/tag/branch from GitHub (public, no auth) --------------
+# Echoes the extracted source dir. Uses only curl + tar (already required).
+download_release() {
+    local ref="$1" tmp url d
+    command -v curl >/dev/null 2>&1 || fail "нужен curl для --release"
+    command -v tar  >/dev/null 2>&1 || fail "нужен tar для --release"
+    tmp="$(mktemp -d)"; TMP_DIRS+=("$tmp")
+
+    if [ "$ref" = "latest" ]; then
+        log "Определяю последний релиз $REPO…" >&2
+        ref="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+               | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name" *: *"([^"]+)".*/\1/')"
+        [ -n "$ref" ] || fail "не удалось определить latest (API rate-limit? укажите --release <tag>)"
+        log "Последний релиз: $ref" >&2
+    fi
+
+    # Try tag first, then branch.
+    for url in \
+        "https://github.com/$REPO/archive/refs/tags/$ref.tar.gz" \
+        "https://github.com/$REPO/archive/refs/heads/$ref.tar.gz"; do
+        log "Скачиваю $url" >&2
+        if curl -fsSL "$url" -o "$tmp/src.tgz" 2>/dev/null; then
+            tar xzf "$tmp/src.tgz" -C "$tmp" 2>/dev/null || fail "не удалось распаковать архив"
+            d="$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)"
+            if [ -n "$d" ] && [ -f "$d/deploy/install.sh" ]; then
+                echo "$d"; return 0
+            fi
+        fi
+    done
+    fail "не удалось скачать релиз '$ref' из $REPO (проверьте тег/ветку и доступ в интернет)"
 }
 
 # --- full snapshot ------------------------------------------------------------
@@ -216,10 +292,14 @@ case "$MODE" in
   update)
     [ -d "$INSTALL_DIR/backend" ] || fail "Установка не найдена в $INSTALL_DIR — сначала install.sh."
 
-    # Determine the new source
+    # Determine the new source (priority: --release > --ref > --source > this checkout)
     NEW_SRC=""
-    if [ -n "$REF" ]; then
-        [ -d "$REPO_DIR/.git" ] || fail "--ref требует git-репозиторий в $REPO_DIR"
+    if [ -n "$RELEASE" ]; then
+        step "Загрузка релиза $RELEASE из $REPO"
+        NEW_SRC="$(download_release "$RELEASE")"
+        ok "Скачано и распаковано: $NEW_SRC"
+    elif [ -n "$REF" ]; then
+        [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ] || fail "--ref требует git-репозиторий (или используйте --release)"
         step "git fetch + checkout $REF"
         git -C "$REPO_DIR" fetch --all --tags --prune 2>&1 | tail -3
         git -C "$REPO_DIR" checkout "$REF" 2>&1 | tail -3 || fail "Не удалось checkout $REF"
@@ -227,8 +307,10 @@ case "$MODE" in
         NEW_SRC="$REPO_DIR"
     elif [ -n "$SOURCE" ]; then
         NEW_SRC="$SOURCE"
-    else
+    elif [ -n "$REPO_DIR" ] && [ -f "$REPO_DIR/deploy/install.sh" ]; then
         NEW_SRC="$REPO_DIR"
+    else
+        fail "Не указан источник обновления. Используйте: --release latest | --release <tag> | --source <dir> | --ref <ref>"
     fi
     [ -f "$NEW_SRC/deploy/install.sh" ] || fail "В источнике нет deploy/install.sh: $NEW_SRC"
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1 — 2026-07-02
+
+Обновление «одной командой» без авторизации.
+
+- `deploy/update.sh` получил режим `--release <tag|latest>`: скачивает архив
+  релиза с GitHub (публично, без токена) и обновляется из него.
+- Скрипт можно тянуть напрямую и пайпить в bash:
+  `curl -fsSL .../main/deploy/update.sh | sudo bash -s -- --release latest`
+  (корректно работает при запуске без файла на диске, `curl | bash`).
+- `--repo OWNER/NAME` для форков/зеркал; временный каталог чистится по выходу.
+
 ## 1.1.0 — 2026-07-02
 
 Security hardening + FortiVoice integration + ring groups.
